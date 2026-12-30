@@ -113,14 +113,20 @@ emoji；只有 `replace` 能让每个动词都带 emoji，代价是列表变成�
 bash scripts/install.sh
 ```
 
-安装器会明确告诉你词表从哪来，只会是下面两种之一：
+安装器会明确告诉你词表从哪来，只会是下面三种之一：
 
 ```
-Source: 187 native verbs read from Claude Code 2.1.337 (/path/to/claude)
+Source: 187 native verbs read from Claude Code 2.1.300 (/path/to/claude)
+Source: 187 native verbs recovered from the Claude Code 2.1.358 packed string table (/path/to/claude); 13 confirmed by the bundled snapshot
 Source: bundled snapshot of 187 verbs; /path/to/claude could not be inspected, so a newer built-in list may be missing
 ```
 
-第二行表示没能读取你的 Claude Code（少见的安装布局、某些 npm shim、部分 Windows
+`read from` 表示词表在二进制里是一份带引号的普通数组。较新的 Claude Code 会把所有
+字符串常量压进一个不带引号的字符串池，`recovered` 表示从池里切分出来的结果；个别
+词的文本与别的字符串共用（如 `Working`、`Computing`），无法单独看见，就用快照补上。
+新版本新增的动词仍然会被读取到。
+
+第三行表示没能读取你的 Claude Code（少见的安装布局、某些 npm shim、部分 Windows
 安装）。spinner 仍能用，但用的是内置快照，不是你那个版本自己的词表。
 
 内置快照记录的是 Claude Code 2.1.312 的 187 个动词。2026-12-30 已对照

@@ -20,10 +20,29 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import namedtuple
 from datetime import datetime
 from pathlib import Path
 
+# Older Claude Code builds keep the verb table in the binary as a quoted JSON
+# array, findable through this anchor.
 ANCHOR = b'"Razzle-dazzling"'
+
+# Newer builds pack string constants into one unquoted, deduplicated blob, so
+# the verbs read Topsy-turvyingSwoopingFermenting... with no separators.
+# Accented verbs are stored as single Latin-1 bytes, and a verb whose text also
+# occurs inside another string (Working, Computing, ...) may exist only once in
+# the whole pool. These rare verbs locate the blob in either layout.
+PACKED_ANCHORS = ('Razzle-dazzling', 'Razzmatazzing', 'Flibbertigibbeting',
+                  'Whatchamacalliting', 'Topsy-turvying', "Beboppin'")
+PACKED_MARGIN = 4096
+PACKED_MIN_FOUND = 20
+WORD_RUN = re.compile(r"(?:[A-Z][a-z\u00c0-\u00ff'’\-]+){2,}")
+WORD_TOKEN = re.compile(r"[A-Z][a-z\u00c0-\u00ff'’\-]+")
+
+# native: the verbs to install; mode: how they were found; snapshot_only: how
+# many of them the packed pool could not show and the snapshot supplied.
+Extraction = namedtuple('Extraction', 'native mode snapshot_only')
 STATE_NAME = 'spinner-install-state.json'
 CONFIG_DIR = Path.home() / '.config' / 'claude-spinner'
 LANGUAGES = ('zh', 'en', 'both')
@@ -193,8 +212,9 @@ EXTRAS = [
 
 FALLBACK_EMOJI = ['🌠', '🎈', '🔭', '🧭', '🎲', '🪐', '🌟', '🎨', '🪁', '🧿']
 
-# Snapshot of the built-in list from Claude Code 2.1.312, used only when the
-# installed binary cannot be read (a future release, a locked-down install).
+# Snapshot of the built-in list from Claude Code 2.1.312. It is used as the
+# whole list when the installed binary cannot be inspected, and supplements a
+# packed string table, where a verb shared with other text cannot be seen.
 FALLBACK_VERBS = [
     'Accomplishing', 'Actioning', 'Actualizing', 'Architecting', 'Baking',
     'Beaming', "Beboppin'", 'Befuddling', 'Billowing', 'Blanching',
@@ -335,27 +355,87 @@ def candidate_binaries(found):
     return out
 
 
-def extract_verbs(binary):
-    """Return the built-in verb list embedded in a Claude Code binary."""
-    try:
-        with binary.open('rb') as f:
-            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
-                at = mm.find(ANCHOR)
-                if at < 0:
-                    return None
-                start = mm.rfind(b'[', 0, at)
-                end = mm.find(b']', at)
-                if start < 0 or end < 0:
-                    return None
-                raw = mm[start:end + 1].decode('latin-1')
-    except (OSError, ValueError):
+def extract_verbs(mm):
+    """Quoted-array layout: the verb table sits in the binary as JSON."""
+    at = mm.find(ANCHOR)
+    if at < 0:
         return None
+    start = mm.rfind(b'[', 0, at)
+    end = mm.find(b']', at)
+    if start < 0 or end < 0:
+        return None
+    raw = mm[start:end + 1].decode('latin-1')
     words = [unescape(w) for w in re.findall(r'"((?:[^"\\]|\\.)*)"', raw)]
     # The table is a long flat array of single words; anything else means the
     # binary is laid out differently than expected.
     if len(words) < 50 or any(len(w) > 40 for w in words):
         return None
     return words
+
+
+def segment_run(run, known):
+    """Split one packed word run into known verbs and unknown candidates."""
+    by_length = sorted(known, key=len, reverse=True)
+    verbs, unknown, i = [], [], 0
+    while i < len(run):
+        for word in by_length:
+            if run.startswith(word, i):
+                verbs.append(word)
+                i += len(word)
+                break
+        else:
+            match = WORD_TOKEN.match(run, i)
+            if match:
+                unknown.append(match.group())
+                i = match.end()
+            else:
+                i += 1
+    return verbs, unknown
+
+
+def extract_packed_verbs(mm):
+    """Packed layout: recover the verbs from the shared string pool."""
+    offsets = [at for at in (mm.find(a.encode('latin-1'))
+                             for a in PACKED_ANCHORS) if at >= 0]
+    if not offsets:
+        return None
+    text = mm[max(0, min(offsets) - PACKED_MARGIN):
+              max(offsets) + PACKED_MARGIN].decode('latin-1')
+    known = set(FALLBACK_VERBS) | set(EMOJI)
+    found, extra = set(), []
+    for match in WORD_RUN.finditer(text):
+        verbs, unknown = segment_run(match.group(), known)
+        # Only a run that is mostly verbs is the table; CamelCase prose that
+        # happens to sit in the same pool is skipped.
+        if len(verbs) < 3 or len(unknown) > max(1, len(verbs) // 10):
+            continue
+        found.update(verbs)
+        for word in unknown:
+            if 4 <= len(word) <= 40 and word not in known and word not in extra:
+                extra.append(word)
+    if len(found) < PACKED_MIN_FOUND:
+        return None
+    # Verbs that share their text with another string cannot be seen on their
+    # own, so the snapshot supplies them. Verbs this build added appear in the
+    # pool and come after those.
+    native = list(FALLBACK_VERBS) + extra
+    return Extraction(native, 'packed', len(set(FALLBACK_VERBS) - found))
+
+
+def extract_from(binary):
+    """Verb table from a Claude Code binary, in either storage layout."""
+    try:
+        with binary.open('rb') as f:
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                native = extract_verbs(mm)
+                if native:
+                    return Extraction(native, 'exact', 0)
+                packed = extract_packed_verbs(mm)
+                if packed:
+                    return packed
+    except (OSError, ValueError):
+        pass
+    return Extraction(None, 'snapshot', 0)
 
 
 def claude_version(binary):
@@ -372,19 +452,24 @@ def claude_version(binary):
 
 
 def inspect(found):
-    """Return (binary, native verbs or None, version or None)."""
+    """Return (binary, extraction, version)."""
     for candidate in candidate_binaries(found):
-        native = extract_verbs(candidate)
-        if native:
-            return candidate, native, claude_version(candidate)
-    return found, None, None
+        extraction = extract_from(candidate)
+        if extraction.native:
+            return candidate, extraction, claude_version(candidate)
+    return found, Extraction(None, 'snapshot', 0), None
 
 
-def describe_source(binary, native, version):
-    if native is not None:
-        label = f'Claude Code {version}' if version else 'Claude Code'
-        return (f'{len(native)} native verbs read from {label} '
+def describe_source(binary, extraction, version):
+    label = f'Claude Code {version}' if version else 'Claude Code'
+    if extraction.mode == 'exact':
+        return (f'{len(extraction.native)} native verbs read from {label} '
                 f'({binary})')
+    if extraction.mode == 'packed':
+        note = (f'; {extraction.snapshot_only} confirmed by the bundled '
+                'snapshot' if extraction.snapshot_only else '')
+        return (f'{len(extraction.native)} native verbs recovered from the '
+                f'{label} packed string table ({binary}){note}')
     return (f'bundled snapshot of {len(FALLBACK_VERBS)} verbs; {binary} could '
             'not be inspected, so a newer built-in list may be missing')
 
@@ -429,10 +514,9 @@ def cmd_install(requested_lang):
     if not isinstance(state, dict):
         state = {}
     lang = choose_language(requested_lang, state)
-    binary, native, version = inspect(find_claude())
-    source = describe_source(binary, native, version)
-    if native is None:
-        native = list(FALLBACK_VERBS)
+    binary, extraction, version = inspect(find_claude())
+    native = extraction.native or list(FALLBACK_VERBS)
+    source = describe_source(binary, extraction, version)
     verbs = build_verbs(native, lang)
     payload = {'mode': 'replace', 'verbs': verbs}
 

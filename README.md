@@ -119,14 +119,21 @@ upgrade just run the installer again:
 bash scripts/install.sh
 ```
 
-The installer prints where the list came from. One of these two lines:
+The installer prints where the list came from. One of these three lines:
 
 ```
-Source: 187 native verbs read from Claude Code 2.1.337 (/path/to/claude)
+Source: 187 native verbs read from Claude Code 2.1.300 (/path/to/claude)
+Source: 187 native verbs recovered from the Claude Code 2.1.358 packed string table (/path/to/claude); 13 confirmed by the bundled snapshot
 Source: bundled snapshot of 187 verbs; /path/to/claude could not be inspected, so a newer built-in list may be missing
 ```
 
-The second line means your Claude Code install could not be read (unusual
+`read from` means the table was a plain quoted array in the binary. Newer
+releases pack every string constant into one unquoted pool, so the verbs are
+`recovered` by splitting that pool; a verb whose text also occurs inside another
+string (`Working`, `Computing`) cannot be seen on its own and comes from the
+snapshot. Verbs a newer release adds are still picked up.
+
+The last line means your Claude Code install could not be read (unusual
 layouts, some npm shims, some Windows installs). The spinner still works, but it
 uses the built-in snapshot rather than that version's own list.
 
