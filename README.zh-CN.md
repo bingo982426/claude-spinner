@@ -35,7 +35,7 @@ Claude Code 等待时会随机显示一个动词：`Baking`、`Cooking`、`Smoos
 | | |
 | --- | --- |
 | Python | 3.8 或更新（`python3 -V`） |
-| Claude Code | 已安装 CLI |
+| Claude Code | 已安装 CLI（词表已核对 2.1.358） |
 | 终端 | 能正常显示 emoji 和中文即可 |
 
 没有 pip 依赖、没有网络请求。
@@ -122,6 +122,9 @@ Source: bundled snapshot of 187 verbs; /path/to/claude could not be inspected, s
 
 第二行表示没能读取你的 Claude Code（少见的安装布局、某些 npm shim、部分 Windows
 安装）。spinner 仍能用，但用的是内置快照，不是你那个版本自己的词表。
+
+内置快照记录的是 Claude Code 2.1.312 的 187 个动词。2026-12-30 已对照
+**Claude Code 2.1.358** 重新核对：动词没有增删。
 
 ### 新动词没有翻译怎么办
 

@@ -37,7 +37,7 @@ reduced to the spinner and extended with bilingual verbs.
 | | |
 | --- | --- |
 | Python | 3.8 or newer (`python3 -V`) |
-| Claude Code | The CLI, installed |
+| Claude Code | The CLI, installed (verb list verified against 2.1.358) |
 | Terminal | Any terminal that renders emoji |
 
 No pip packages, no network access.
@@ -129,6 +129,10 @@ Source: bundled snapshot of 187 verbs; /path/to/claude could not be inspected, s
 The second line means your Claude Code install could not be read (unusual
 layouts, some npm shims, some Windows installs). The spinner still works, but it
 uses the built-in snapshot rather than that version's own list.
+
+The bundled snapshot holds the 187 verbs of Claude Code 2.1.312. It was
+re-checked against **Claude Code 2.1.358** on 2026-12-30: no verb had been
+added or removed.
 
 ### New verbs without a translation
 
